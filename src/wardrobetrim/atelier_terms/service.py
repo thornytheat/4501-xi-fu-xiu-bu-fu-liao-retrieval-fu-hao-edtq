@@ -45,5 +45,7 @@ def prepare(payload, *, clock, dictionary, settings, prior=None, prior_status='n
     query = tuple(dict.fromkeys((*tokens(rewritten), *raw_words)))[:90]
     if not query:
         raise Fault('EMPTY_QUERY', '缺少可识别的规格或俗名')
+    urgent = bool(filters.get('urgent'))
     return Demand(phrase, rewritten, query, changes, place, purpose, epoch, start, stop,
-                  integer(source.get('limit', 5), 'limit', 1, 20), MappingProxyType(filters), prior_status)
+                  integer(source.get('limit', 5), 'limit', 1, 20), MappingProxyType(filters), prior_status,
+                  request_id=string(source.get('id', ''), 'id', 90, empty=True), urgent=urgent)

@@ -47,6 +47,8 @@ class Demand:
     limit: int
     facets: MappingProxyType
     context_status: str
+    request_id: str = ''
+    urgent: bool = False
 
     def summary(self):
         return {'normalized': self.rewritten, 'terms': list(self.terms), 'changes': list(self.changes),
@@ -71,6 +73,8 @@ class WorkshopFilters:
     single_roll: int | None = None
     needle_grade: int | None = None
     min_width_mm: int | None = None
+    layup: int | None = None
+    urgent: int | None = None
 
     def constraints(self):
         selected = {}
@@ -90,12 +94,17 @@ class WorkshopFilters:
             selected['needle_grade'] = self.needle_grade
         if self.min_width_mm is not None:
             selected['min_width_mm'] = self.min_width_mm
+        if self.layup is not None:
+            selected['layup'] = self.layup
+        if self.urgent is not None:
+            selected['urgent'] = self.urgent
         return selected
 
 
 def interpret_filters(value, blueprint):
     submitted = record(value)
-    extras = set(submitted).difference(('length_cm', 'stitch', 'max_delta', 'material', 'cuts', 'single_roll', 'needle_grade', 'min_width_mm',))
+    extras = set(submitted).difference(('length_cm', 'stitch', 'max_delta', 'material', 'cuts', 'single_roll',
+                                        'needle_grade', 'min_width_mm', 'layup', 'urgent'))
     if extras:
         raise Fault('UNKNOWN_FILTER', '未登记的筛选项：' + '、'.join(sorted(extras)))
     filters = {}
@@ -103,7 +112,11 @@ def interpret_filters(value, blueprint):
         if name not in submitted:
             continue
         value = submitted[name]
-        if entry['type'] == 'number':
+        if name == 'urgent':
+            if not isinstance(value, bool):
+                raise Fault('BAD_FIELD', 'urgent 须为布尔标记')
+            filters[name] = int(value)
+        elif entry['type'] == 'number':
             filters[name] = integer(value, name, entry.get('min', 0), entry.get('max', 10**7))
         elif entry['type'] == 'set':
             filters[name] = tuple(dict.fromkeys(normalize(string(item, name)) for item in sequence(value, name, 12)))

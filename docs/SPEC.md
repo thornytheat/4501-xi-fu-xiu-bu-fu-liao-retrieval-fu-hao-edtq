@@ -5,6 +5,9 @@
 词典版本 → 布卷倒排匹配 → 材质和针法规格排序 → 取料签。按工坊与制作工法选俗名，保留改写前字位；同轴入库批按色差和应领长度排序。当业务集合为空时，响应包含结构化裁决与空的 `trim_lots` 列表。业务查询以当前进程时钟为上界。
 
 - 查询请求字段有 `id`、`text`、`at`、`start`、`stop`、`limit`、`region`、`filters`。时刻用 UTC Unix 秒表示。`start` 计入，`stop` 排除。`id` 在同一库中唯一。回执随业务版本或受限文书的可见窗口变化而失效。
+- 筛选项另支持 `layup`（合排件数，1–120）与 `urgent`（布尔，主戏急单标记）。急单优先选择同缸大卷的整卷方案以省去补配色；零星单在仅有该卷可用时保留领用机会，排位在主戏合排与多单领齐之间取舍。
+- 取料签在签发事务内占用布卷余量。可领余量 = `stock_cm − sealed_cm − 有效取料签累计占用`；并发签发按事务串行化，累计占用不得超过可领余量，超限返回 `ROLL_REMAINDER_EXHAUSTED`（409）。同一张单（同 `id` 同请求体）重试沿用有效取料签，直接回放，不重复占料。
+- `POST /api/receipt/{id}/release` 撤签并释放占用，幂等且仅签发作废者本人可操作；撤签或布卷补录（catalog 变更）后，寻料召回与排位读取最新可领余量。响应中的 `capacity_view` 为实时余量快照，`reservation` 为该签的占用明细（含 `held`/`released` 状态），`scheduling` 记录排位裁决。
 - 名录列包括 `key`、`title`、`content`、`aliases`、`region`、`family`、`source`、`starts`、`ends`、`roles` 和 `attrs`。业务属性为 `stock_cm`、`sealed_cm`、`dye_lot`、`fiber`、`stitches`、`declared_delta`、`needle_max`、`width_mm`。字段类型、检索通道权重与时效窗见 `configs/operations.json`。
 - 观测版式为 `shade.v1`（delta_e_centi、swatches）。只有采样与到达均不晚于查询的样本可参与计算。无有效观测时按下游规则读取保守登记值，来源随结果返回。
 - 词典条目声明触发词 `from`、目标词 `to`、`replace` 或 `expand`、优先级与可选地区、事项、时间范围。改写帧将原文字位持久绑定到查询回执。

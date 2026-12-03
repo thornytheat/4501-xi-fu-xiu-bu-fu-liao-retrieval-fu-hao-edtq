@@ -13,6 +13,7 @@ AI/ML - 搜索与推荐。词典版本 → 布卷倒排匹配 → 材质和针�
 | M5 色差巡测 | 核对可见的站点观测 | `观测变更与查询` | `src/wardrobetrim/dye_observations/contracts.py` `src/wardrobetrim/dye_observations/history.py` `src/wardrobetrim/dye_observations/service.py` | `tests/test_dye_observations.py` |
 | M6 辅料领料排序 | 输出可执行的业务结果 | `find-trim` | `src/wardrobetrim/allotment/contracts.py` `src/wardrobetrim/allotment/selection.py` `src/wardrobetrim/allotment/service.py` | `tests/test_allotment.py` |
 | M7 取料签 | 写入并回读版本凭据 | `GET /api/receipt/{id}` | `src/wardrobetrim/pickup_slip/contracts.py` `src/wardrobetrim/pickup_slip/audit.py` `src/wardrobetrim/pickup_slip/service.py` | `tests/test_pickup_slip.py` |
+| M8 占用台账与多单排位 | 余量占用、撤签与急单调度 | `find-trim` `POST /api/receipt/{id}/release` | `src/wardrobetrim/reservations/contracts.py` `src/wardrobetrim/reservations/scheduler.py` `src/wardrobetrim/reservations/service.py` | `tests/test_reservations.py` `tests/test_reservation_workflow.py` |
 
 ## 已知边界与回归
 
@@ -28,3 +29,7 @@ AI/ML - 搜索与推荐。词典版本 → 布卷倒排匹配 → 材质和针�
 | TRAP-50 | 通道的原始得分尺度不同 | 按名次归并保留来源 | `src/wardrobetrim/weave_lookup/matching.py` | `tests/test_weave_lookup.py::TestCandidateDiscovery::test_lane_scale_invariant_and_derived_from_ranks` |
 | TRAP-53 | 长短查询混跑导致上下文串扰 | 每次检索单独处理请求的候选与上下文 | `src/wardrobetrim/weave_lookup/service.py` | `tests/test_weave_lookup.py::TestCandidateDiscovery::test_mixed_query_sequence_does_not_poison_the_recall` |
 | TRAP-54 | 授权窗口或上游版本变化 | 拒绝旧回执的回读与复用 | `src/wardrobetrim/pickup_slip/audit.py` | `tests/test_pickup_slip.py::TestReceiptGuard::test_reverification_rejects_changed_document_window` |
+| TRAP-61 | 多张领料单并发抢同一布卷 | 在签发事务内按最新余量复核，累计占用不超过可领余量 | `src/wardrobetrim/reservations/service.py` `src/wardrobetrim/desk.py` | `tests/test_reservation_workflow.py::ReservationLedgerTest::test_concurrent_issues_never_overbook_a_roll` |
+| TRAP-62 | 同一张单重试导致重复占料 | 同 `id` 同请求体回放有效取料签，不二次写入占用 | `src/wardrobetrim/pickup_slip/audit.py` `src/wardrobetrim/desk.py` | `tests/test_reservation_workflow.py::ReservationLedgerTest::test_retry_same_request_reuses_slip_without_double_hold` |
+| TRAP-63 | 主戏急单合排与零星单领齐争夺同卷 | 急单同缸整卷优先，零星单保留唯一可用卷，按完整度与同缸排序 | `src/wardrobetrim/reservations/scheduler.py` | `tests/test_reservations.py::TestSchedule::test_scattered_order_keeps_its_only_usable_roll` |
+| TRAP-64 | 撤签或布卷补录后余量未刷新 | 召回与排位基于实时余量视图，撤签幂等释放、补录即时扩量 | `src/wardrobetrim/reservations/service.py` | `tests/test_reservation_workflow.py::ReservationLedgerTest::test_recall_reflects_remainder_after_release` |

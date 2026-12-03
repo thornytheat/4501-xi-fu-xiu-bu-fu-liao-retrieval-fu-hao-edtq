@@ -71,6 +71,11 @@ def cli():
         else:
             task.add_argument('identifier')
             task.set_defaults(invoke=lambda desk, options: desk.receipt(options.identifier, credentials(options)))
+    release = menus.add_parser('release', help='撤签并释放取料签占用')
+    release.add_argument('identifier')
+    release.add_argument('--reader', type=Path)
+    release.add_argument('--use-sample-reader', action='store_true')
+    release.set_defaults(invoke=lambda desk, options: desk.release_slip(options.identifier, credentials(options)))
     history = menus.add_parser('editions', help='查询版次')
     history.add_argument('--channel')
     history.set_defaults(invoke=lambda desk, options: desk.editions(options.channel))

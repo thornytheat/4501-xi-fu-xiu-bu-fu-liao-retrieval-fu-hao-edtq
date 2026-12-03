@@ -38,7 +38,7 @@ class HttpService:
 
     def names(self, *_request):
         all_routes = [f'{method} {route}' for method, route in self.routes]
-        return {'routes': all_routes + ['GET /api/receipt/{id}']}
+        return {'routes': all_routes + ['GET /api/receipt/{id}', 'POST /api/receipt/{id}/release']}
 
     def versions(self, _auth, params, _body):
         return self.engine.editions(params.get('channel'))
@@ -59,6 +59,9 @@ class HttpService:
         if method == 'GET' and parsed.path.startswith('/api/receipt/'):
             identifier = unquote(parsed.path.split('/', 3)[3])
             return self.engine.receipt(identifier, self.principal(credential))
+        if method == 'POST' and parsed.path.startswith('/api/receipt/') and parsed.path.endswith('/release'):
+            identifier = unquote(parsed.path[len('/api/receipt/'):-len('/release')])
+            return self.engine.release_slip(identifier, self.principal(credential))
         raise Fault('NO_ROUTE', '请求地址未登记', 404)
 
 

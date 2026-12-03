@@ -115,6 +115,14 @@ CREATE TABLE IF NOT EXISTS states (
 CREATE TABLE IF NOT EXISTS sheets (id TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS actions (id TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS handled (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reservations (
+    receipt_id TEXT NOT NULL, roll_key TEXT NOT NULL, status TEXT NOT NULL,
+    audience TEXT NOT NULL, dye_lot TEXT NOT NULL, issue_cm INTEGER NOT NULL,
+    cuts INTEGER NOT NULL, booked_at INTEGER NOT NULL, released_at INTEGER,
+    request_digest TEXT NOT NULL,
+    PRIMARY KEY (receipt_id, roll_key)
+);
+CREATE INDEX IF NOT EXISTS idx_reservations_roll ON reservations(roll_key, status);
 '''
 
 
@@ -230,3 +238,31 @@ class Ledger:
     def put_receipt(self, identifier, audience, request, live, body, clock):
         packed = dict(audience=audience, requested=request, live_fingerprint=live, body=canonical(body), issued=clock)
         self.read('INSERT INTO handled VALUES(?,?)', identifier, canonical(packed))
+
+    def reservation_loads(self, roll_keys=()):
+        """Sum the still-held issue length per roll for the current ledger view."""
+        sql = 'SELECT roll_key, COALESCE(SUM(issue_cm),0) AS held_cm, COUNT(*) AS slips FROM reservations WHERE status=? GROUP BY roll_key'
+        view = {row['roll_key']: {'held_cm': row['held_cm'], 'slips': row['slips']}
+                for row in self.read(sql, 'held')}
+        if roll_keys:
+            return {key: view.get(key, {'held_cm': 0, 'slips': 0}) for key in roll_keys}
+        return view
+
+    def receipt_reservation(self, identifier):
+        rows = self.read('SELECT * FROM reservations WHERE receipt_id=? ORDER BY roll_key', identifier).fetchall()
+        return [dict(row) for row in rows]
+
+    def hold_reservation(self, identifier, audience, request_digest, lines, clock):
+        for line in lines:
+            self.read(
+                'INSERT INTO reservations (receipt_id,roll_key,status,audience,dye_lot,issue_cm,cuts,booked_at,released_at,request_digest)'
+                ' VALUES(?,?,?,?,?,?,?,?,?,?)',
+                identifier, line['roll_key'], 'held', audience, line['dye_lot'],
+                integer(line['issue_cm'], 'issue_cm', 1), integer(line.get('cuts', 1), 'cuts', 1),
+                clock, None, request_digest)
+
+    def release_reservation(self, identifier, clock):
+        cursor = self.read(
+            "UPDATE reservations SET status='released', released_at=? WHERE receipt_id=? AND status='held'",
+            clock, identifier)
+        return cursor.rowcount

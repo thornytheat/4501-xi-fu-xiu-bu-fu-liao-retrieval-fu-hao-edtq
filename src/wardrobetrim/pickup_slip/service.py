@@ -63,6 +63,8 @@ def readback(ledger, name, reader, active):
     stamped = content.get('trace') or {}
     if stamped.get('result_digest') != outcome_marker(content):
         raise Fault('RECEIPT_MISMATCH', '这张回执的裁决摘要与已存数据不符', 409)
+    from ..reservations.service import hold_summary
+    content['reservation'] = hold_summary(ledger, name)
     return content
 
 

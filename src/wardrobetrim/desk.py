@@ -9,6 +9,8 @@ from .conservation_gate.service import live_window, restrict
 from .allotment.service import decide
 from .atelier_terms.service import prepare
 from .pickup_slip import service as receipts
+from .pickup_slip.audit import owner_hash
+from . import reservations
 from .weave_lookup.service import shortlist
 from .dye_observations.service import derive
 
@@ -23,6 +25,14 @@ def editions_at(ledger, seconds):
             raise Fault('NO_ACTIVE_EDITION', '业务初始化或生效时间有缺项', 409)
         result[stream] = active
     return result
+
+
+def _index_for(edition, claimable):
+    """Project the lexical postings onto the rolls that still have remainder."""
+    postings = {}
+    for token, entries in edition.get('postings', {}).items():
+        postings[token] = {key: weight for key, weight in entries.items() if key in claimable}
+    return dict(edition, postings=postings)
 
 
 class SearchDesk:
@@ -85,11 +95,25 @@ class SearchDesk:
         with self.repository.transaction(write=True) as state:
             actual = editions_at(state, job.server_time)
             verified = self.binding(actual, job.server_time, reader)
-            retry = receipts.retry(state, job.identifier, job.raw, job.reader, verified)
-            if retry is not None:
-                return retry
+            # 同一张单重试：沿用有效取料签，直接回放，不重复占料。
+            replay = receipts.retry(state, job.identifier, job.raw, job.reader, verified)
+            if replay is not None:
+                replay['reservation'] = reservations.hold_summary(state, job.identifier)
+                return self._decorate(state, replay)
             result = self.calculate(state, job, actual, verified)
-            return receipts.persist(state, job.identifier, job.raw, reader, verified, result, job.server_time)
+            claim = result.pop('_claim', None)
+            persisted = receipts.persist(state, job.identifier, job.raw, reader, verified, result, job.server_time)
+            # 签发即占用：事务内按最新余量复核，并发超余量在此被拒绝。
+            if claim is not None and claim.lines:
+                reservations.reserve(state, job.identifier, owner_hash(reader), job.raw, claim, job.server_time)
+            persisted['reservation'] = reservations.hold_summary(state, job.identifier)
+            return self._decorate(state, persisted)
+
+    def _decorate(self, ledger, body):
+        """Attach the live remainder view; not part of the persisted receipt."""
+        body['capacity_view'] = {key: cap.summary()
+                                 for key, cap in reservations.capacities(ledger, reservations.live_rows(ledger)).items()}
+        return body
 
     def calculate(self, state, job, actual, verified):
         versions = editions_at(state, job.data_time)
@@ -101,15 +125,30 @@ class SearchDesk:
         current = versions['catalog'].data
         protected = set(actual['catalog'].data['retired'])
         safe = {number: entry for number, entry in current['rows'].items() if number not in protected}
-        access = restrict(safe, actual['policy'].data, request, job.reader, job.server_time, confidential=self.secured)
-        recalled = shortlist(current, access.valid, request, self.config)
+        # 召回与排位基于实时可领余量（含有效取料签占用，撤签/补录即时反映）。
+        claimable, _caps = reservations.available_cards(safe, state)
+        access = restrict(claimable, actual['policy'].data, request, job.reader, job.server_time, confidential=self.secured)
+        recalled = shortlist(_index_for(current, claimable), access.valid, request, self.config)
         learned = derive(recalled.ordered, versions['signals'].data, request, self.config)
         selected = decide(recalled, request, learned, self.config, job.reader)
-        return receipts.payload(job.identifier, request, versions, verified, access, recalled, learned, selected, self.config)
+        result = receipts.payload(job.identifier, request, versions, verified, access, recalled, learned, selected, self.config)
+        claim = reservations.plan_for(selected, request)
+        result['_claim'] = claim
+        result['scheduling'] = claim.summary() if claim is not None else {'request_id': request.request_id,
+                                                                           'urgent': request.urgent,
+                                                                           'complete': False, 'lines': []}
+        return result
+
+    def release_slip(self, identifier, reader=Reader()):
+        timestamp = self.observe_clock()
+        with self.repository.transaction(write=True) as state:
+            editions_at(state, timestamp)
+            return reservations.release(state, identifier, reader, timestamp)
 
     def receipt(self, identifier, reader=Reader()):
         timestamp = self.observe_clock()
         with self.repository.transaction(read=True) as state:
             known = editions_at(state, timestamp)
             validity = self.binding(known, timestamp, reader)
-            return receipts.readback(state, identifier, reader, validity)
+            content = receipts.readback(state, identifier, reader, validity)
+            return self._decorate(state, content)
